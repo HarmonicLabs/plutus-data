@@ -5,6 +5,7 @@ import { DataList } from "./DataList";
 import { DataI } from "./DataI";
 import { DataB } from "./DataB";
 import { CborObj, CborArray, CborUInt, CborTag, CborMap, CborNegInt, CborBytes, CborString, Cbor } from "@harmoniclabs/cbor";
+import { fromHex } from "@harmoniclabs/uint8array-utils";
 import { getDataCborRef } from "./cborRef";
 
 const minBigInt = BigInt("-18446744073709551616"); // -(2n ** 64n)
@@ -65,7 +66,8 @@ export function dataToCborObj( data: Data ): CborObj
                 }
             }),
             {
-                indefinite: data.map.length > 0
+                // Plutus `encodeData (Map es)` writes a definite-length map
+                indefinite: false
             }
         );
     }
@@ -82,45 +84,44 @@ export function dataToCborObj( data: Data ): CborObj
     {
         const n = data.int;
 
-        return (
-            n < 0 ?
-            new CborNegInt( n ) :
-            new CborUInt( n )
-        );
+        // beyond 64 bits: CBOR bignum (tag 2 / tag 3 with the magnitude bytes), as the ledger encodes them
+        if( n < 0 )
+        {
+            return n >= minBigInt ?
+                new CborNegInt( n ) :
+                new CborNegInt( n, undefined, chunkedBytes( positiveIntegerToBytes( -BigInt(1) - n ) ) );
+        }
+        return n <= maxBigInt ?
+            new CborUInt( n ) :
+            new CborUInt( n, undefined, chunkedBytes( positiveIntegerToBytes( n ) ) );
     }
     if( data instanceof DataB )
     {
-        const bytes = data.bytes;
-        
-        // definite length only if length <= 64
-        if( bytes.length <= 64 ) return new CborBytes( bytes );
-
-        let ptr = 64;
-        const fst = Uint8Array.prototype.slice.call( bytes, 0, ptr );
-        const chunks: Uint8Array[] = [];
-        let chunkSize = 0;
-        let chunkEnd = 0;
-        while( ptr < bytes.length )
-        {
-            chunkSize = Math.min( 64, bytes.length - ptr );
-            chunkEnd = ptr + chunkSize;
-            chunks.push(
-                Uint8Array.prototype.slice.call(
-                    bytes, ptr, chunkEnd
-                )
-            );
-            ptr = chunkEnd;
-        }
-
-        // indefinite length bytes
-        return Array.isArray( chunks ) && chunks.length > 0 ?
-            new CborBytes( [ fst, ...chunks ].map( chunk => new CborBytes( chunk ) ) ) :
-            new CborBytes( fst );
+        // definite up to 64 bytes, else indefinite-length 64-byte chunks (`5f 5840 … ff`), as Plutus encodes them.
+        return chunkedBytes( data.bytes );
     }
 
     throw new Error(
         "'dataToCborObj' did not match any possible Data constructor"
     );
+}
+
+/** Bytes as Plutus serialises them: definite up to 64 bytes, else indefinite-length 64-byte chunks (also for bignum magnitudes). */
+function chunkedBytes( bytes: Uint8Array ): CborBytes
+{
+    if( bytes.length <= 64 ) return new CborBytes( bytes );
+
+    const chunks: CborBytes[] = [];
+    for( let ptr = 0; ptr < bytes.length; ptr += 64 )
+        chunks.push( new CborBytes( bytes.slice( ptr, Math.min( bytes.length, ptr + 64 ) ) ) );
+    return new CborBytes( chunks );
+}
+
+function positiveIntegerToBytes( n: bigint ): Uint8Array
+{
+    let hex = n.toString( 16 );
+    if( hex.length % 2 === 1 ) hex = "0" + hex;
+    return fromHex( hex );
 }
 
 /**

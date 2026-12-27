@@ -77,12 +77,27 @@ describe("decoded Data keeps its source bytes", () => {
         expect( JSON.stringify( dataFromCbor( "8101" ) ) ).toEqual( JSON.stringify( new DataList([ new DataI( 1 ) ]) ) );
     });
 
-    test("constructed values are encoded as before", () => {
+    test("constructed values use the Plutus CBOR encoding", () => {
         expect( new DataI( 1 ).cborRef ).toBeUndefined();
         expect( toHex( dataToCbor( new DataConstr( 0, [ new DataI( 1 ) ] ) ) ) ).toEqual( "d8799f01ff" );
         expect( toHex( dataToCbor( new DataList([]) ) ) ).toEqual( "80" );
-        expect( toHex( dataToCbor( new DataMap([ { fst: new DataI( 1 ), snd: new DataB( "" ) } ]) ) ) ).toEqual( "bf0140ff" );
+        expect( toHex( dataToCbor( new DataMap([]) ) ) ).toEqual( "a0" );
+        expect( toHex( dataToCbor( new DataMap([ { fst: new DataI( 1 ), snd: new DataB( "" ) } ]) ) ) ).toEqual( "a10140" );
+        expect( toHex( dataToCbor( new DataB( "ab".repeat( 64 ) ) ) ) ).toEqual( "5840" + "ab".repeat( 64 ) );
         expect( toHex( dataToCbor( new DataB( "ab".repeat( 65 ) ) ) ) ).toEqual( "5f5840" + "ab".repeat( 64 ) + "41abff" );
+    });
+
+    test("integers outside 64 bits encode as CBOR bignums", () => {
+        expect( toHex( dataToCbor( new DataI( BigInt( "18446744073709551615" ) ) ) ) ).toEqual( "1bffffffffffffffff" );
+        expect( toHex( dataToCbor( new DataI( BigInt( "18446744073709551616" ) ) ) ) ).toEqual( "c249010000000000000000" );
+        expect( toHex( dataToCbor( new DataI( BigInt( "-18446744073709551616" ) ) ) ) ).toEqual( "3bffffffffffffffff" );
+        expect( toHex( dataToCbor( new DataI( BigInt( "-18446744073709551617" ) ) ) ) ).toEqual( "c349010000000000000000" );
+        // magnitudes over 64 bytes are chunked like any other bytes
+        const magnitude = "5840" + "01" + "00".repeat( 63 );
+        const encoded = "5f" + magnitude + "4100ff";
+        expect( toHex( dataToCbor( new DataI( BigInt( 2 ) ** BigInt( 512 ) ) ) ) ).toEqual( "c2" + encoded );
+        expect( toHex( dataToCbor( new DataI( -( BigInt( 2 ) ** BigInt( 512 ) ) - BigInt( 1 ) ) ) ) ).toEqual( "c3" + encoded );
+        expect( dataFromCbor( toHex( dataToCbor( new DataI( BigInt( 2 ) ** BigInt( 512 ) ) ) ) ) ).toEqual( new DataI( BigInt( 2 ) ** BigInt( 512 ) ) );
     });
 
     test("a ref can be passed to the constructors", () => {
